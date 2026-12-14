@@ -153,10 +153,6 @@ function globalProperties() {
   };
 }
 
-async function profileFor(session: ExtensionSession | null): Promise<string> {
-  return session && (await analyticsLinked(session)) ? session.user.id : installId();
-}
-
 function send<Name extends EventName>(name: Name, properties: ExtensionEvents[Name], profileId: string): void {
   void post({
     type: "track",
@@ -167,7 +163,9 @@ function send<Name extends EventName>(name: Name, properties: ExtensionEvents[Na
 export async function track<Name extends EventName>(name: Name, properties: ExtensionEvents[Name]): Promise<void> {
   if (!ANALYTICS_URL) return;
   try {
-    send(name, properties, await profileFor(await readSession()));
+    const session = await readSession();
+    if (!(await analyticsLinked(session))) return;
+    send(name, properties, session ? session.user.id : await installId());
   } catch {}
 }
 

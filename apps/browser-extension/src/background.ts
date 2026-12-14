@@ -7,8 +7,11 @@ import {
 } from "@openbot/contracts/browser-extension-x";
 import { isDynamicRecord, isString } from "@openbot/contracts/runtime-values";
 import { track } from "./analytics";
+import { isFirefox, offscreenApi, setSidePanelBehavior } from "./browser-compat";
+import { BROWSER_HOLD_MESSAGE } from "./client-browser-messages";
 import { startClientBrowser } from "./client-browser-worker";
 import { openXChat, readSession, readSharingEnabled } from "./extension-storage";
+import type { OffscreenHost } from "./offscreen";
 import { installPanelWindows, openPanel } from "./panel-window";
 import {
   decodeStorageRequest,
@@ -29,7 +32,7 @@ import {
 } from "./x-messages";
 import { type QueuedPost, readOutbox, retryWait, stillSendable, writeOutbox } from "./x-outbox";
 
-void chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
+void setSidePanelBehavior({ openPanelOnActionClick: true });
 installPanelWindows();
 
 const RULES_KEY = "openbot.x-rules.v1";
@@ -40,23 +43,40 @@ const OUTBOX_ALARM = "openbot-x-outbox";
 const UPDATE_ALARM_PREFIX = "openbot-update:";
 
 let creating: Promise<void> | null = null;
+let backgroundOffscreen: Promise<OffscreenHost> | null = null;
 
 async function remoteRules(): Promise<XPageRules | null> {
   const saved = (await chrome.storage.local.get(RULES_KEY))[RULES_KEY];
   const stored = isDynamicRecord(saved) ? decodeXPageRules(saved.rules) : null;
   const checkedAt = isDynamicRecord(saved) && typeof saved.checkedAt === "number" ? saved.checkedAt : 0;
   if (Date.now() - checkedAt < RULES_CHECK_MS) return stored;
+  const stampCheckedAt = async (): Promise<void> => {
+    await chrome.storage.local
+      .set({
+        [RULES_KEY]: {
+          rules: stored ? { mention: stored.mention, selectors: { ...stored.selectors } } : null,
+          checkedAt: Date.now(),
+        },
+      })
+      .catch(() => undefined);
+  };
   try {
     const have = await xPageRulesHash(stored ?? X_PAGE_RULES_DEFAULT);
     const url = new URL(import.meta.env.VITE_OPENBOT_X_RULES_URL);
     url.searchParams.set("hash", have);
-    const response = await fetch(url, { cache: "no-store" });
+    const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(10_000) });
     const body = await response.json();
-    if (!response.ok || !isDynamicRecord(body) || !isString(body.hash)) return stored;
+    if (!response.ok || !isDynamicRecord(body) || !isString(body.hash)) {
+      await stampCheckedAt();
+      return stored;
+    }
     let next = body.hash === have ? stored : null;
     if (body.rules !== null) {
       const decoded = decodeXPageRules(body.rules);
-      if (!decoded || (await xPageRulesHash(decoded)) !== body.hash) return stored;
+      if (!decoded || (await xPageRulesHash(decoded)) !== body.hash) {
+        await stampCheckedAt();
+        return stored;
+      }
       next = decoded;
     }
     if (next && (await xPageRulesHash(next)) === (await xPageRulesHash(X_PAGE_RULES_DEFAULT))) next = null;
@@ -68,13 +88,48 @@ async function remoteRules(): Promise<XPageRules | null> {
     });
     return next;
   } catch {
+    await stampCheckedAt();
     return stored;
   }
 }
 
+function closeBackgroundOffscreen(): void {
+  const current = backgroundOffscreen;
+  backgroundOffscreen = null;
+  if (!current) return;
+  void current.then(
+    (host) => host.dispose(),
+    () => undefined,
+  );
+}
+
+function ensureBackgroundOffscreen(): Promise<OffscreenHost> {
+  if (backgroundOffscreen) return backgroundOffscreen;
+  const next = import("./offscreen").then(({ startOffscreen }) =>
+    startOffscreen({
+      inBackground: true,
+      browserTransport: {
+        getPresence: () => clientBrowser.getPresence(),
+        run: (event, labels) => clientBrowser.runCommand(event, labels),
+        onChanged: (listener) => clientBrowser.onChanged(listener),
+      },
+    }),
+  );
+  backgroundOffscreen = next;
+  void next.catch(() => {
+    if (backgroundOffscreen === next) backgroundOffscreen = null;
+  });
+  return next;
+}
+
 async function ensureOffscreen(): Promise<void> {
-  if (await chrome.offscreen.hasDocument()) return;
-  creating ??= chrome.offscreen
+  if (isFirefox) {
+    await ensureBackgroundOffscreen();
+    return;
+  }
+  const offscreen = offscreenApi();
+  if (!offscreen || (await offscreen.hasDocument())) return;
+  creating ??= offscreen
     .createDocument({
       url: OFFSCREEN_PAGE,
       reasons: ["WEB_RTC"],
@@ -84,6 +139,17 @@ async function ensureOffscreen(): Promise<void> {
       creating = null;
     });
   await creating;
+}
+
+async function holdOffscreen(): Promise<void> {
+  if (isFirefox) {
+    const host = await ensureBackgroundOffscreen();
+    if (panels.size > 0) return;
+    host.holdShared();
+    return;
+  }
+  await ensureOffscreen();
+  await chrome.runtime.sendMessage({ kind: BROWSER_HOLD_MESSAGE }).catch(() => undefined);
 }
 
 async function storageAnswer(request: StorageRequest) {
@@ -97,6 +163,14 @@ function fromExtensionPage(sender: chrome.runtime.MessageSender): boolean {
   return Boolean(sender.url?.startsWith(chrome.runtime.getURL("")));
 }
 
+function fromXTab(sender: chrome.runtime.MessageSender): boolean {
+  if (!sender.tab || sender.id !== chrome.runtime.id) return false;
+  const url = sender.url ?? sender.tab.url;
+  if (!url || !URL.canParse(url)) return false;
+  const parsed = new URL(url);
+  return parsed.protocol === "https:" && (parsed.hostname === "x.com" || parsed.hostname === "twitter.com");
+}
+
 const X_SENT_NOTIFICATION = "openbot-x-sent-";
 const panels = new Set<chrome.runtime.Port>();
 const panelWindows = new Map<chrome.runtime.Port, number>();
@@ -104,7 +178,11 @@ const panelWindows = new Map<chrome.runtime.Port, number>();
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== PANEL_PORT || !port.sender?.url?.startsWith(chrome.runtime.getURL(PANEL_PAGE))) return;
   panels.add(port);
-  void chrome.offscreen.closeDocument().catch(() => undefined);
+  if (isFirefox) closeBackgroundOffscreen();
+  else
+    void offscreenApi()
+      ?.closeDocument()
+      .catch(() => undefined);
   port.onMessage.addListener((message) => {
     if (!isString(message) || !message.startsWith(PANEL_WINDOW_MESSAGE)) return;
     const windowId = Number(message.slice(PANEL_WINDOW_MESSAGE.length));
@@ -120,18 +198,23 @@ chrome.runtime.onConnect.addListener((port) => {
 let activeOffscreenRequests = 0;
 
 async function closeOffscreenIfIdle(): Promise<void> {
-  if (panels.size > 0 || activeOffscreenRequests > 0) return;
+  const offscreen = isFirefox ? null : offscreenApi();
+  if ((isFirefox ? !backgroundOffscreen : !offscreen) || panels.size > 0 || activeOffscreenRequests > 0) return;
   const [sharing, session, outbox] = await Promise.all([readSharingEnabled(), readSession(), readOutbox()]);
   if (panels.size > 0 || activeOffscreenRequests > 0 || (sharing && session !== null) || outbox.length > 0) return;
-  if (await chrome.offscreen.hasDocument()) {
-    await chrome.offscreen.closeDocument().catch(() => undefined);
+  if (isFirefox) {
+    closeBackgroundOffscreen();
+    return;
+  }
+  if (offscreen && (await offscreen.hasDocument())) {
+    await offscreen.closeDocument().catch(() => undefined);
   }
 }
 
 const clientBrowser = startClientBrowser({
   panelOpen: () => panels.size > 0,
   panelWindows: () => [...panelWindows.values()],
-  ensureOffscreen,
+  holdOffscreen,
   closeOffscreenIfIdle,
 });
 
@@ -140,6 +223,10 @@ async function ask<T>(request: XRequest, decode: (value: unknown) => T): Promise
   if (isDynamicRecord(panel)) return decode(panel);
   activeOffscreenRequests += 1;
   try {
+    if (isFirefox && request.action !== "rules") {
+      const host = await ensureBackgroundOffscreen();
+      return decode(await host.handleXRequest(request));
+    }
     await ensureOffscreen();
     return decode(await chrome.runtime.sendMessage({ ...request, kind: X_OFFSCREEN_MESSAGE }));
   } finally {
@@ -207,6 +294,7 @@ function flushOutbox(force = false): Promise<void> {
           decodeXSendResult,
         ).catch(() => null);
         if (answer?.ok) {
+          await changeOutbox(async () => writeOutbox((await readOutbox()).filter((entry) => entry.id !== post.id)));
           void track("x_reply_action", { action: "sent", attempts: post.attempts });
           if (labels)
             await notify(
@@ -333,7 +421,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
   const request = decodeXRequest(message, X_MESSAGE);
-  if (!request || !sender.tab) return undefined;
+  if (!request || !fromXTab(sender)) return undefined;
   if (request.action === "rules") {
     void remoteRules().then(
       (rules) => sendResponse({ rules: rules ? { mention: rules.mention, selectors: { ...rules.selectors } } : null }),
@@ -345,7 +433,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     void ask(request, decodeXStatus).then(
       (status) => {
         if (status.labels) void chrome.storage.local.set({ [LABELS_KEY]: { ...status.labels } }).catch(() => undefined);
-        sendResponse(status);
+        sendResponse({ ...status });
       },
       () => sendResponse({}),
     );

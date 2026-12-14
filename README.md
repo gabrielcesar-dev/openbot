@@ -1,3 +1,6 @@
+> [!NOTE]
+> This fork adds Firefox support to `apps/browser-extension` on the [`firefox-extension`](FIREFOX_FORK.md) branch. See [FIREFOX_FORK.md](FIREFOX_FORK.md).
+
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="apps/auth-api/public/email/logo-felt-light.png">

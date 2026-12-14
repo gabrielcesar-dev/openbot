@@ -20,6 +20,7 @@ export const messages = defineMessages("extension", {
   "extension.signIn.connected": "Connected to OpenBot",
   "extension.signIn.companyUnsupported":
     "This email signs in through your company. Go back and use Sign in with openbot.run.",
+  "extension.signIn.webUnsupportedFirefox": "Web sign-in is not supported in Firefox/Zen yet. Use email sign-in.",
   "extension.connection.connecting": "Connecting to {server}…",
   "extension.connection.offline": "{server} is offline.",
   "extension.connection.changed": "The server changed. Try again.",
@@ -107,6 +108,7 @@ export const messages = defineMessages("extension", {
   "extension.browser.shareTabs": "Share browser tabs",
   "extension.browser.shareTabsDescription":
     "Let agents see open tab titles and page addresses without query parameters, and ask before using a tab.",
+  "extension.browser.allowSiteAccessFirefox": "Allow site access in Firefox/Zen",
   "extension.browser.alwaysAsk":
     "Agents always ask before they type into a password or payment field, download a file, or sign in to a site.",
   "extension.browser.sitesAllowed": { one: "{count} site allowed", other: "{count} sites allowed" },

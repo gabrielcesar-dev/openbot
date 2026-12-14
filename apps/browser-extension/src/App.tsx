@@ -6,7 +6,7 @@ import {
 import { sourceText } from "@openbot/i18n";
 import type { RemoteTeamHost } from "@openbot/team-client/remote-directory";
 import { useText } from "@openbot/ui/text";
-import { createSignal, createStore, Match, onSettled, Show, Switch } from "solid-js";
+import { createEffect, createSignal, createStore, Match, onSettled, Show, Switch } from "solid-js";
 import { AgentSettingsScreen } from "./AgentSettingsScreen";
 import {
   accountApiHost,
@@ -26,11 +26,15 @@ import { ChatScreen } from "./ChatScreen";
 import { ConnectingScreen } from "./ConnectingScreen";
 import { type ClientBrowserLink, createClientBrowserLink } from "./client-browser-link";
 import {
+  clearLastOpenedView,
   clearSession,
   type ExtensionSession,
   forgetHostList,
+  type LastOpenedView,
+  readLastOpenedView,
   readServerId,
   readSession,
+  saveLastOpenedView,
   saveServerId,
   saveSession,
   takeChatToOpen,
@@ -248,12 +252,25 @@ function ServerView(props: { session: ExtensionSession; onSignOut: () => void; o
   let capabilities: readonly string[] = [];
   let attempt = 0;
   let openedAs: "chosen" | "fallback" = "chosen";
+  let lastSavedChatKey: string | null = null;
   let browserLink: ClientBrowserLink | null = null;
   const [presence, setPresence] = createSignal<ClientBrowserPresence>({ sharing: false, tabs: [] });
   const [canShare, setCanShare] = createSignal(false);
   const connectStep = createSlowStep();
 
   const host = () => view.hosts.find((entry) => entry.hostId === view.hostId) ?? null;
+  const chatViewKey = (hostId: string, agentId: string, taskId: string | null) =>
+    JSON.stringify([hostId, agentId, taskId]);
+
+  function rememberView(next: LastOpenedView) {
+    lastSavedChatKey = next.kind === "chat" ? chatViewKey(next.hostId, next.agentId, next.taskId) : null;
+    void saveLastOpenedView(next).catch(() => undefined);
+  }
+
+  function forgetView() {
+    lastSavedChatKey = null;
+    void clearLastOpenedView().catch(() => undefined);
+  }
 
   function clearWorkspace() {
     workspace()?.dispose();
@@ -268,6 +285,7 @@ function ServerView(props: { session: ExtensionSession; onSignOut: () => void; o
     choice: "chosen" | "fallback" = "chosen",
   ): Promise<"open" | "off" | "failed" | "stale"> {
     const current = ++attempt;
+    const previousHostId = view.hostId;
     openedAs = choice;
     reconnects.stop();
     const target = view.hosts.find((entry) => entry.hostId === hostId);
@@ -279,7 +297,10 @@ function ServerView(props: { session: ExtensionSession; onSignOut: () => void; o
       draft.message = null;
       draft.offline = false;
     });
-    if (choice === "chosen") void saveServerId(hostId);
+    if (choice === "chosen") {
+      void saveServerId(hostId);
+      if (previousHostId !== null && previousHostId !== hostId) forgetView();
+    }
     connectStep.start();
     try {
       const granted = await connection.connect(target);
@@ -323,7 +344,7 @@ function ServerView(props: { session: ExtensionSession; onSignOut: () => void; o
     await next.load();
     if (started !== attempt) return "stale";
     void chrome.runtime.sendMessage({ kind: OUTBOX_FLUSH_MESSAGE }).catch(() => undefined);
-    await openChatFromX();
+    if (!(await openChatFromX()) && started === attempt) await restoreLastOpenedView(target.hostId, next, started);
     return "open";
   }
 
@@ -430,10 +451,37 @@ function ServerView(props: { session: ExtensionSession; onSignOut: () => void; o
     return connection ? listServers(connection) : start();
   }
 
-  async function openChatFromX() {
+  async function openChatFromX(): Promise<boolean> {
     const chat = await takeChatToOpen();
-    if (!chat) return;
-    if (chat.hostId === view.hostId && workspace()) openAgent(chat.agentId, chat.taskId);
+    if (!chat) return false;
+    if (chat.hostId === view.hostId && workspace()) {
+      openAgent(chat.agentId, chat.taskId);
+      return true;
+    }
+    return false;
+  }
+
+  async function restoreLastOpenedView(hostId: string, next: Workspace, started: number): Promise<void> {
+    if (next.state.status !== "ready" || pushed()) return;
+    const saved = await readLastOpenedView();
+    if (!saved || started !== attempt || view.hostId !== hostId || workspace() !== next || pushed()) return;
+    if (saved.hostId !== hostId) {
+      if (openedAs === "chosen") forgetView();
+      return;
+    }
+    if (saved.kind === "chat") {
+      if (!next.state.agents.some((agent) => agent.id === saved.agentId)) {
+        forgetView();
+        return;
+      }
+      openAgent(saved.agentId, next.threadsAvailable() ? saved.taskId : null);
+      return;
+    }
+    if (!next.channelsAvailable() || !next.state.channels.some((channel) => channel.id === saved.channelId)) {
+      forgetView();
+      return;
+    }
+    openChannel(saved.channelId);
   }
 
   function xTarget(): XTarget | null {
@@ -508,6 +556,21 @@ function ServerView(props: { session: ExtensionSession; onSignOut: () => void; o
     };
   });
 
+  createEffect(
+    () => {
+      const chat = workspace()?.state.chat;
+      if (!pushed() || screen().kind !== "chat" || !view.hostId || !chat || chat.draftThread) return null;
+      return chatViewKey(view.hostId, chat.agentId, chat.taskId);
+    },
+    (key) => {
+      if (!key || key === lastSavedChatKey) return;
+      const chat = workspace()?.state.chat;
+      if (!view.hostId || !chat || chat.draftThread || chatViewKey(view.hostId, chat.agentId, chat.taskId) !== key)
+        return;
+      rememberView({ hostId: view.hostId, kind: "chat", agentId: chat.agentId, taskId: chat.taskId });
+    },
+  );
+
   function push(kind: Exclude<PushedScreen["kind"], "agent-settings">) {
     setScreen({ kind });
     setPushed(true);
@@ -515,10 +578,12 @@ function ServerView(props: { session: ExtensionSession; onSignOut: () => void; o
   function openAgent(agentId: string, taskId: string | null = null) {
     workspace()?.openChat(agentId, taskId);
     if (screen().kind !== "chat" || !pushed()) push("chat");
+    if (view.hostId) rememberView({ hostId: view.hostId, kind: "chat", agentId, taskId });
   }
   function openChannel(channelId: string) {
     workspace()?.openChannel(channelId);
     push("channel");
+    if (view.hostId) rememberView({ hostId: view.hostId, kind: "channel", channelId });
   }
   function startThread(agentId: string, text: string) {
     const current = workspace();
@@ -529,7 +594,9 @@ function ServerView(props: { session: ExtensionSession; onSignOut: () => void; o
     void current.send(text).catch(() => undefined);
   }
   function back() {
+    const kind = screen().kind;
     setPushed(false);
+    if (kind === "chat" || kind === "channel") forgetView();
   }
 
   return (

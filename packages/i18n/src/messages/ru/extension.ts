@@ -12,10 +12,13 @@ export const messages = {
   "extension.signIn.tipIt": "Попросите IT-отдел разрешить {host}.",
   "extension.signIn.tipFirewall": "Разрешите Chrome в брандмауэре.",
   "extension.signIn.connected": "Подключено к OpenBot",
+  "extension.signIn.webUnsupportedFirefox":
+    "Вход через веб пока не поддерживается в Firefox/Zen. Используйте вход по электронной почте.",
   "extension.home.settings": "Настройки",
   "extension.browser.shareTabs": "Делиться вкладками браузера",
   "extension.browser.shareTabsDescription":
     "Разрешает агентам видеть заголовки открытых вкладок и адреса страниц без параметров запроса и спрашивать перед использованием вкладки.",
+  "extension.browser.allowSiteAccessFirefox": "Разрешить доступ к сайтам в Firefox/Zen",
   "extension.signIn.withApp": "Отправить в мои приложения OpenBot",
   "extension.signIn.appDescription": "Мы отправим запрос на вход в OpenBot на вашем компьютере и телефоне.",
   "extension.signIn.email": "Эл. почта",

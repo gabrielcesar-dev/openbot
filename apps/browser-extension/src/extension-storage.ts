@@ -10,6 +10,7 @@ const SERVER_KEY = "openbot.server.v1";
 const HOST_KEY_PREFIX = "openbot.host-key.v1:";
 const HOST_PROTOCOL_PREFIX = "openbot.host-protocol.v1:";
 const OPEN_CHAT_KEY = "openbot.open-chat.v1";
+const LAST_VIEW_KEY = "openbot.last-view.v1";
 const X_CHATS_KEY = "openbot.x-chats.v1";
 const X_CHATS_KEPT = 20;
 const HOST_LIST_KEY = "openbot.host-list.v1";
@@ -52,7 +53,7 @@ export function saveSession(session: ExtensionSession): Promise<void> {
 }
 
 export function clearSession(): Promise<void> {
-  return local().remove([SESSION_KEY, SERVER_KEY, OPEN_CHAT_KEY, X_CHATS_KEY, HOST_LIST_KEY]);
+  return local().remove([SESSION_KEY, SERVER_KEY, OPEN_CHAT_KEY, LAST_VIEW_KEY, X_CHATS_KEY, HOST_LIST_KEY]);
 }
 
 function listsHosts(body: unknown): boolean {
@@ -127,6 +128,46 @@ export async function takeChatToOpen(): Promise<ChatToOpen | null> {
   const value = (await local().get(OPEN_CHAT_KEY))[OPEN_CHAT_KEY];
   await local().remove(OPEN_CHAT_KEY);
   return decodeChat(value);
+}
+
+export type LastOpenedView =
+  | { hostId: string; kind: "chat"; agentId: string; taskId: string | null }
+  | { hostId: string; kind: "channel"; channelId: string };
+
+function decodeLastOpenedView(value: unknown): LastOpenedView | null {
+  if (!isDynamicRecord(value) || !isString(value.hostId) || !value.hostId) return null;
+  if (value.kind === "chat" && isString(value.agentId) && value.agentId) {
+    if (value.taskId !== null && value.taskId !== undefined && !isString(value.taskId)) return null;
+    return {
+      hostId: value.hostId,
+      kind: "chat",
+      agentId: value.agentId,
+      taskId: isString(value.taskId) && value.taskId ? value.taskId : null,
+    };
+  }
+  if (value.kind === "channel" && isString(value.channelId) && value.channelId) {
+    return { hostId: value.hostId, kind: "channel", channelId: value.channelId };
+  }
+  return null;
+}
+
+export async function readLastOpenedView(): Promise<LastOpenedView | null> {
+  return decodeLastOpenedView((await local().get(LAST_VIEW_KEY))[LAST_VIEW_KEY]);
+}
+
+export function saveLastOpenedView(view: LastOpenedView): Promise<void> {
+  if (view.kind === "chat") {
+    return local().set({
+      [LAST_VIEW_KEY]: { hostId: view.hostId, kind: "chat", agentId: view.agentId, taskId: view.taskId },
+    });
+  }
+  return local().set({
+    [LAST_VIEW_KEY]: { hostId: view.hostId, kind: "channel", channelId: view.channelId },
+  });
+}
+
+export function clearLastOpenedView(): Promise<void> {
+  return local().remove(LAST_VIEW_KEY);
 }
 
 export async function deviceId(): Promise<string> {

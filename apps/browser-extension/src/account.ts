@@ -2,6 +2,7 @@ import type { CentralAuthIssue, CentralAuthUser } from "@openbot/contracts/ipc";
 import { type DynamicRecord, isDynamicRecord, isOneOf, isString } from "@openbot/contracts/runtime-values";
 import { currentText } from "@openbot/ui/text";
 import { SIGN_IN_FAILURE_CODES, type SignInFailureCode } from "./analytics";
+import { isFirefox } from "./browser-compat";
 import { decodeUser, deviceId, type ExtensionSession } from "./extension-storage";
 
 export const ACCOUNT_API_URL = import.meta.env.VITE_OPENBOT_API_URL;
@@ -105,7 +106,7 @@ export async function startEmailSignIn(email: string, idempotencyKey: string): P
     challengeId: body.challengeId,
     resendAt: body.resendAt,
     expiresAt: typeof body.expiresAt === "number" ? body.expiresAt : Date.now() + 600_000,
-    ...(isString(body.developmentCode) ? { developmentCode: body.developmentCode } : {}),
+    ...(import.meta.env.DEV && isString(body.developmentCode) ? { developmentCode: body.developmentCode } : {}),
   };
 }
 
@@ -171,7 +172,14 @@ function randomToken(bytes: number): string {
 
 const SILENT_MS = 15_000;
 
+const webSignInUnsupported = () =>
+  new SignInIssue({
+    code: "sign_in_failed",
+    message: currentText().t("extension.signIn.webUnsupportedFirefox"),
+  });
+
 export async function signInWithWeb(): Promise<ExtensionSession> {
+  if (isFirefox) throw webSignInUnsupported();
   const silent = await webCode(true).catch(() => null);
   return exchangeCode(silent ?? (await webCode(false)));
 }
@@ -216,13 +224,16 @@ async function webCode(silent: boolean): Promise<{ code: string; verifier: strin
 }
 
 async function tabCode(start: URL, state: string): Promise<string> {
+  const runtime: { readonly onMessageExternal?: typeof chrome.runtime.onMessageExternal } = chrome.runtime;
+  const onMessageExternal = runtime.onMessageExternal;
+  if (!onMessageExternal) throw webSignInUnsupported();
   const [opener] = await chrome.tabs.query({ active: true, currentWindow: true });
   const tab = await chrome.tabs.create({ url: start.toString(), openerTabId: opener?.id });
   const tabId = tab.id;
   if (tabId === undefined) throw cancelled();
   return new Promise((resolve, reject) => {
     const stop = () => {
-      chrome.runtime.onMessageExternal.removeListener(answered);
+      onMessageExternal.removeListener(answered);
       chrome.tabs.onRemoved.removeListener(closed);
     };
     const answered: chrome.runtime.MessageListener = (message, sender, sendResponse) => {
@@ -240,7 +251,7 @@ async function tabCode(start: URL, state: string): Promise<string> {
       stop();
       reject(cancelled());
     };
-    chrome.runtime.onMessageExternal.addListener(answered);
+    onMessageExternal.addListener(answered);
     chrome.tabs.onRemoved.addListener(closed);
   });
 }

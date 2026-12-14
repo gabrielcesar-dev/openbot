@@ -12,10 +12,13 @@ export const messages = {
   "extension.signIn.tipIt": "اطلب من فريق تقنية المعلومات السماح بـ {host}.",
   "extension.signIn.tipFirewall": "اسمح لـ Chrome في جدار الحماية.",
   "extension.signIn.connected": "تم الاتصال بـ OpenBot",
+  "extension.signIn.webUnsupportedFirefox":
+    "تسجيل الدخول عبر الويب غير مدعوم في Firefox/Zen بعد. استخدم تسجيل الدخول بالبريد الإلكتروني.",
   "extension.home.settings": "الإعدادات",
   "extension.browser.shareTabs": "مشاركة علامات تبويب المتصفح",
   "extension.browser.shareTabsDescription":
     "اسمح للوكلاء برؤية عناوين علامات التبويب المفتوحة وعناوين الصفحات دون معاملات الاستعلام، والاستئذان قبل استخدام أي علامة تبويب.",
+  "extension.browser.allowSiteAccessFirefox": "السماح بالوصول إلى المواقع في Firefox/Zen",
   "extension.signIn.withApp": "إرسال إلى تطبيقات OpenBot الخاصة بي",
   "extension.signIn.appDescription": "نرسل طلب تسجيل دخول إلى OpenBot على حاسوبك وهاتفك.",
   "extension.signIn.email": "البريد الإلكتروني",

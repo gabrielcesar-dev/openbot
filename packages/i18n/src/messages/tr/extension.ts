@@ -12,10 +12,13 @@ export const messages = {
   "extension.signIn.tipIt": "BT ekibinden {host} için izin isteyin.",
   "extension.signIn.tipFirewall": "Güvenlik duvarınızda Chrome'a izin verin.",
   "extension.signIn.connected": "OpenBot'a bağlanıldı",
+  "extension.signIn.webUnsupportedFirefox":
+    "Firefox/Zen'de web üzerinden oturum açma henüz desteklenmiyor. E-posta ile oturum açın.",
   "extension.home.settings": "Ayarlar",
   "extension.browser.shareTabs": "Tarayıcı sekmelerini paylaş",
   "extension.browser.shareTabsDescription":
     "Ajanların açık sekme başlıklarını ve sorgu parametreleri olmadan sayfa adreslerini görmesine ve sekme kullanmadan önce sormasına izin verir.",
+  "extension.browser.allowSiteAccessFirefox": "Firefox/Zen'de site erişimine izin ver",
   "extension.signIn.withApp": "OpenBot uygulamalarıma gönder",
   "extension.signIn.appDescription":
     "Bilgisayarınızdaki ve telefonunuzdaki OpenBot'a bir oturum açma isteği göndeririz.",

@@ -286,12 +286,14 @@ function armedButtonFrom(target: EventTarget | null): HTMLElement | null {
 }
 
 function onClick(event: MouseEvent) {
+  if (!event.isTrusted) return;
   if (extensionGone()) return stop();
   const button = armedButtonFrom(event.target);
   if (button) sendFrom(button);
 }
 
 function onKeyDown(event: KeyboardEvent) {
+  if (!event.isTrusted) return;
   if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey) || !(event.target instanceof Element)) return;
   if (extensionGone()) return stop();
   for (const button of owned) {

@@ -12,10 +12,13 @@ export const messages = {
   "extension.signIn.tipIt": "IT 팀에 {host} 허용을 요청하세요.",
   "extension.signIn.tipFirewall": "방화벽에서 Chrome을 허용하세요.",
   "extension.signIn.connected": "OpenBot에 연결됨",
+  "extension.signIn.webUnsupportedFirefox":
+    "Firefox/Zen에서는 아직 웹 로그인을 지원하지 않아요. 이메일 로그인을 사용해 주세요.",
   "extension.home.settings": "설정",
   "extension.browser.shareTabs": "브라우저 탭 공유",
   "extension.browser.shareTabsDescription":
     "에이전트가 쿼리 매개변수 없이 열린 탭 제목과 페이지 주소를 보고, 탭을 사용하기 전에 확인을 요청해요.",
+  "extension.browser.allowSiteAccessFirefox": "Firefox/Zen에서 사이트 접근 허용",
   "extension.signIn.withApp": "내 OpenBot 앱으로 보내기",
   "extension.signIn.appDescription": "컴퓨터와 휴대폰의 OpenBot으로 로그인 요청을 보내요.",
   "extension.signIn.email": "이메일",

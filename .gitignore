@@ -4,6 +4,7 @@ out/
 out-*/
 dist/
 apps/*/dist/
+apps/*/dist-firefox/
 apps/*/.wrangler/
 apps/*/worker-configuration.d.ts
 coverage/

@@ -12,10 +12,13 @@ export const messages = {
   "extension.signIn.tipIt": "Demandez à votre service informatique d'autoriser {host}.",
   "extension.signIn.tipFirewall": "Autorisez Chrome dans votre pare-feu.",
   "extension.signIn.connected": "Connecté à OpenBot",
+  "extension.signIn.webUnsupportedFirefox":
+    "La connexion web n'est pas encore prise en charge dans Firefox/Zen. Utilisez la connexion par e-mail.",
   "extension.home.settings": "Réglages",
   "extension.browser.shareTabs": "Partager les onglets du navigateur",
   "extension.browser.shareTabsDescription":
     "Permettez aux agents de voir les titres et adresses de vos onglets ouverts sans paramètres de requête, et de demander avant d’utiliser un onglet.",
+  "extension.browser.allowSiteAccessFirefox": "Autoriser l'accès aux sites dans Firefox/Zen",
   "extension.signIn.withApp": "Envoyer à mes apps OpenBot",
   "extension.signIn.appDescription":
     "Nous envoyons une demande de connexion à OpenBot sur votre ordinateur et votre téléphone.",

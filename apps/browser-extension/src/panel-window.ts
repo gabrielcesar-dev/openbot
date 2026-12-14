@@ -1,6 +1,10 @@
+import { getSidePanelOptions, hasSidePanel, isFirefox, openSidePanel, setSidePanelOptions } from "./browser-compat";
+
 const PANEL_PAGE = "sidepanel.html";
 const PANEL_WINDOW_SIZE = { width: 420, height: 720 };
-const ALL_WINDOWS = { windowTypes: ["normal", "popup", "panel", "app"] } satisfies chrome.windows.Filter;
+const ALL_WINDOWS = {
+  windowTypes: isFirefox ? ["normal", "popup", "panel"] : ["normal", "popup", "panel", "app"],
+} satisfies chrome.windows.Filter;
 
 const windowTypes = new Map<number, chrome.windows.WindowType>();
 let focusedWindowId: number | null = null;
@@ -19,24 +23,24 @@ async function windowType(windowId: number): Promise<chrome.windows.WindowType |
 }
 
 async function fitPanelToTab(tabId: number, windowId: number): Promise<void> {
+  if (!hasSidePanel()) return;
   const type = await windowType(windowId);
   if (type === null) return;
   if (type !== "normal") {
-    await chrome.sidePanel.setOptions({ tabId, enabled: false });
+    await setSidePanelOptions({ tabId, enabled: false });
     return;
   }
-  const options = await chrome.sidePanel.getOptions({ tabId });
-  if (options.enabled === false) await chrome.sidePanel.setOptions({ tabId, enabled: true, path: PANEL_PAGE });
+  const options = await getSidePanelOptions({ tabId });
+  if (options.enabled === false) await setSidePanelOptions({ tabId, enabled: true, path: PANEL_PAGE });
 }
 
 async function fitPanelToOpenWindows(): Promise<void> {
   for (const window of await chrome.windows.getAll({ ...ALL_WINDOWS, populate: true })) {
     const type = remember(window);
     if (window.focused && window.id !== undefined) focusedWindowId ??= window.id;
-    if (type === "normal") continue;
+    if (type === "normal" || !hasSidePanel()) continue;
     for (const tab of window.tabs ?? []) {
-      if (tab.id !== undefined)
-        await chrome.sidePanel.setOptions({ tabId: tab.id, enabled: false }).catch(() => undefined);
+      if (tab.id !== undefined) await setSidePanelOptions({ tabId: tab.id, enabled: false }).catch(() => undefined);
     }
   }
 }
@@ -66,7 +70,7 @@ function openPanelWindow(): Promise<void> {
 async function openPanelAfterLookup(): Promise<void> {
   const focused = await chrome.windows.getLastFocused(ALL_WINDOWS).catch(() => null);
   if (focused?.id !== undefined && remember(focused) === "normal") {
-    const opened = await chrome.sidePanel.open({ windowId: focused.id }).then(
+    const opened = await openSidePanel({ windowId: focused.id }).then(
       () => true,
       () => false,
     );
@@ -78,24 +82,38 @@ async function openPanelAfterLookup(): Promise<void> {
 export function openPanel(): void {
   const windowId = focusedWindowId;
   if (windowId !== null && windowTypes.get(windowId) === "normal") {
-    void chrome.sidePanel.open({ windowId }).catch(() => openPanelWindow().catch(() => undefined));
+    void openSidePanel({ windowId }).catch(() => openPanelWindow().catch(() => undefined));
     return;
   }
   void openPanelAfterLookup().catch(() => undefined);
 }
 
 export function installPanelWindows(): void {
-  chrome.windows.onCreated.addListener((window) => void remember(window), ALL_WINDOWS);
-  chrome.windows.onRemoved.addListener((windowId) => void windowTypes.delete(windowId), ALL_WINDOWS);
-  chrome.windows.onFocusChanged.addListener((windowId) => {
-    if (windowId !== chrome.windows.WINDOW_ID_NONE) focusedWindowId = windowId;
-  }, ALL_WINDOWS);
+  if (isFirefox) {
+    chrome.windows.onCreated.addListener((window) => void remember(window));
+    chrome.windows.onRemoved.addListener((windowId) => void windowTypes.delete(windowId));
+    chrome.windows.onFocusChanged.addListener((windowId) => {
+      if (windowId !== chrome.windows.WINDOW_ID_NONE) focusedWindowId = windowId;
+    });
+  } else {
+    chrome.windows.onCreated.addListener((window) => void remember(window), ALL_WINDOWS);
+    chrome.windows.onRemoved.addListener((windowId) => void windowTypes.delete(windowId), ALL_WINDOWS);
+    chrome.windows.onFocusChanged.addListener((windowId) => {
+      if (windowId !== chrome.windows.WINDOW_ID_NONE) focusedWindowId = windowId;
+    }, ALL_WINDOWS);
+  }
   chrome.tabs.onCreated.addListener((tab) => {
     if (tab.id !== undefined) void fitPanelToTab(tab.id, tab.windowId).catch(() => undefined);
   });
   chrome.tabs.onAttached.addListener(
     (tabId, info) => void fitPanelToTab(tabId, info.newWindowId).catch(() => undefined),
   );
-  chrome.action.onClicked.addListener(() => void openPanelWindow().catch(() => undefined));
+  chrome.action.onClicked.addListener(() => {
+    if (isFirefox) {
+      void openSidePanel({ windowId: 0 }).catch(() => openPanelWindow().catch(() => undefined));
+      return;
+    }
+    void openPanelWindow().catch(() => undefined);
+  });
   void fitPanelToOpenWindows().catch(() => undefined);
 }

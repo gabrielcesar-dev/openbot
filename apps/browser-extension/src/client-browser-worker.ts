@@ -8,6 +8,7 @@ import {
   type ClientTab,
 } from "@openbot/contracts/team-protocol/client-browser-v1";
 import { track } from "./analytics";
+import { isFirefox, tabGroupsApi } from "./browser-compat";
 import {
   BrowserCommandError,
   installExecutor,
@@ -23,7 +24,6 @@ import {
   type AskLabels,
   BROWSER_ANSWER_MESSAGE,
   BROWSER_CHANGED_MESSAGE,
-  BROWSER_HOLD_MESSAGE,
   BROWSER_PRESENCE_MESSAGE,
   BROWSER_RUN_MESSAGE,
   type BrowserAsk,
@@ -74,13 +74,16 @@ function siteOf(url: string): string | null {
 interface Options {
   panelOpen: () => boolean;
   panelWindows: () => number[];
-  ensureOffscreen: () => Promise<void>;
+  holdOffscreen: () => Promise<void>;
   closeOffscreenIfIdle: () => Promise<void>;
 }
 
 export interface ClientBrowserWorker {
   panelClosed: () => void;
   busy: () => boolean;
+  getPresence: () => Promise<ClientBrowserPresence>;
+  runCommand: (event: ClientBrowserCommandEvent, labels: AskLabels) => Promise<ClientBrowserAnswer>;
+  onChanged: (listener: () => void) => () => void;
 }
 
 function fromExtensionPage(sender: chrome.runtime.MessageSender): boolean {
@@ -96,11 +99,13 @@ async function writeSharingGroupId(groupId: number | null): Promise<void> {
 }
 
 async function findGroup(saved: number | null): Promise<number | null> {
+  const tabGroups = tabGroupsApi();
+  if (!tabGroups) return null;
   if (saved !== null) {
-    const group = await chrome.tabGroups.get(saved).catch(() => null);
+    const group = await tabGroups.get(saved).catch(() => null);
     if (group) return group.id;
   }
-  return (await chrome.tabGroups.query({ title: OPENBOT_GROUP_TITLE }))[0]?.id ?? null;
+  return (await tabGroups.query({ title: OPENBOT_GROUP_TITLE }))[0]?.id ?? null;
 }
 
 async function sharedGroupId(): Promise<number | null> {
@@ -141,13 +146,15 @@ async function presence(): Promise<ClientBrowserPresence> {
 }
 
 async function addToGroup(tabId: number): Promise<number | null> {
+  const tabGroups = tabGroupsApi();
+  if (!tabGroups) return null;
   const tab = await chrome.tabs.get(tabId);
-  if (tab.groupId !== chrome.tabGroups.TAB_GROUP_ID_NONE) return null;
-  const [inWindow] = await chrome.tabGroups.query({ title: OPENBOT_GROUP_TITLE, windowId: tab.windowId });
+  if (tab.groupId !== tabGroups.TAB_GROUP_ID_NONE) return null;
+  const [inWindow] = await tabGroups.query({ title: OPENBOT_GROUP_TITLE, windowId: tab.windowId });
   const next = inWindow
     ? await chrome.tabs.group({ tabIds: [tabId], groupId: inWindow.id })
     : await chrome.tabs.group({ tabIds: [tabId], createProperties: { windowId: tab.windowId } });
-  await chrome.tabGroups.update(next, { title: OPENBOT_GROUP_TITLE, color: GROUP_COLOR });
+  await tabGroups.update(next, { title: OPENBOT_GROUP_TITLE, color: GROUP_COLOR });
   await writeSharingGroupId(next);
   return next;
 }
@@ -168,6 +175,7 @@ async function writeAsks(asks: BrowserAsk[]): Promise<void> {
 export function startClientBrowser(options: Options): ClientBrowserWorker {
   installExecutor();
   const waiting = new Map<string, (choice: AskChoice | "timeout") => void>();
+  const changeListeners = new Set<() => void>();
   let queue: Promise<unknown> = Promise.resolve();
   let changeTimer: ReturnType<typeof setTimeout> | undefined;
   const downloadGuards = new Map<string, DownloadGuard>();
@@ -175,6 +183,12 @@ export function startClientBrowser(options: Options): ClientBrowserWorker {
   let listeningForDownloads = false;
   let downloadDecisions = 0;
   let downloadListenerTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const downloadFilenameEvent = () => {
+    const downloads: { readonly onDeterminingFilename?: typeof chrome.downloads.onDeterminingFilename } | undefined =
+      chrome.downloads;
+    return downloads?.onDeterminingFilename;
+  };
 
   function guardSite(site: string, event: ClientBrowserCommandEvent, labels: AskLabels): DownloadGuard {
     const guard = downloadGuards.get(site) ?? { event, labels, until: 0, allowed: 0, outcomes: null };
@@ -187,7 +201,9 @@ export function startClientBrowser(options: Options): ClientBrowserWorker {
   }
 
   function listenForDownloads(): void {
-    if (!listeningForDownloads) chrome.downloads.onDeterminingFilename.addListener(holdDownload);
+    const onFilename = downloadFilenameEvent();
+    if (!onFilename) return;
+    if (!listeningForDownloads) onFilename.addListener(holdDownload);
     listeningForDownloads = true;
     stopListeningForDownloadsAfter(DOWNLOAD_GUARD_MS);
   }
@@ -205,18 +221,25 @@ export function startClientBrowser(options: Options): ClientBrowserWorker {
       stopListeningForDownloadsAfter(openUntil - now);
       return;
     }
-    chrome.downloads.onDeterminingFilename.removeListener(holdDownload);
+    downloadFilenameEvent()?.removeListener(holdDownload);
     listeningForDownloads = false;
   }
 
   function forgetDownloadListenerOfStoppedWorker(): void {
-    chrome.downloads.onDeterminingFilename.addListener(holdDownload);
-    chrome.downloads.onDeterminingFilename.removeListener(holdDownload);
+    const onFilename = downloadFilenameEvent();
+    if (!onFilename) return;
+    onFilename.addListener(holdDownload);
+    onFilename.removeListener(holdDownload);
   }
 
   function endDownloadDecision(): void {
     downloadDecisions -= 1;
     stopListeningForDownloadsIfIdle();
+  }
+
+  function notifyChanged(): void {
+    void chrome.runtime.sendMessage({ kind: BROWSER_CHANGED_MESSAGE }).catch(() => undefined);
+    for (const listener of changeListeners) listener();
   }
 
   async function hold(): Promise<void> {
@@ -226,8 +249,7 @@ export function startClientBrowser(options: Options): ClientBrowserWorker {
       await options.closeOffscreenIfIdle();
       return;
     }
-    await options.ensureOffscreen();
-    await chrome.runtime.sendMessage({ kind: BROWSER_HOLD_MESSAGE }).catch(() => undefined);
+    await options.holdOffscreen();
   }
 
   function changed(): void {
@@ -235,7 +257,7 @@ export function startClientBrowser(options: Options): ClientBrowserWorker {
     changeTimer = setTimeout(() => {
       void (async () => {
         if (!(await readSharingEnabled())) return;
-        await chrome.runtime.sendMessage({ kind: BROWSER_CHANGED_MESSAGE }).catch(() => undefined);
+        notifyChanged();
         await hold();
       })();
     }, CHANGE_DELAY_MS);
@@ -249,7 +271,7 @@ export function startClientBrowser(options: Options): ClientBrowserWorker {
         iconUrl: chrome.runtime.getURL("icons/icon-128.png"),
         title: labels.title,
         message: `${labels.body}\n${ask.site}`,
-        requireInteraction: true,
+        ...(isFirefox ? {} : { requireInteraction: true }),
       })
       .catch(() => undefined);
     if (!waiting.has(ask.id)) await chrome.notifications.clear(notificationId).catch(() => undefined);
@@ -476,7 +498,7 @@ export function startClientBrowser(options: Options): ClientBrowserWorker {
     if (area !== "local") return;
     if (SHARING_ENABLED_KEY in changes) {
       const enabled = decodeSharingEnabled(changes[SHARING_ENABLED_KEY]?.newValue);
-      void chrome.runtime.sendMessage({ kind: BROWSER_CHANGED_MESSAGE }).catch(() => undefined);
+      notifyChanged();
       if (enabled) void hold().catch(() => undefined);
       else setTimeout(() => void options.closeOffscreenIfIdle().catch(() => undefined), 2_000);
       return;
@@ -498,5 +520,11 @@ export function startClientBrowser(options: Options): ClientBrowserWorker {
       setTimeout(() => void hold().catch(() => undefined), 1_000);
     },
     busy: () => deadlines.size > 0 || waiting.size > 0,
+    getPresence: presence,
+    runCommand: run,
+    onChanged: (listener) => {
+      changeListeners.add(listener);
+      return () => changeListeners.delete(listener);
+    },
   };
 }

@@ -12,12 +12,23 @@ import {
 import type { RemoteTeamEvent } from "@openbot/team-client/remote-peer";
 import type { TeamApiRequest } from "@openbot/team-client/team-api-requests";
 import { currentText } from "@openbot/ui/text";
-import { BROWSER_CHANGED_MESSAGE, BROWSER_PRESENCE_MESSAGE, BROWSER_RUN_MESSAGE } from "./client-browser-messages";
+import {
+  type AskLabels,
+  BROWSER_CHANGED_MESSAGE,
+  BROWSER_PRESENCE_MESSAGE,
+  BROWSER_RUN_MESSAGE,
+} from "./client-browser-messages";
 import { savePresenceAck } from "./extension-storage";
 
 const HEARTBEAT_MS = 30_000;
 const PRESENCE_GAP_MS = 5_000;
 const REPEAT_PRESENCE_MS = 20_000;
+
+export interface ClientBrowserTransport {
+  getPresence: () => Promise<ClientBrowserPresence>;
+  run: (event: ClientBrowserCommandEvent, labels: AskLabels) => Promise<ClientBrowserAnswer>;
+  onChanged: (listener: () => void) => () => void;
+}
 
 export interface ClientBrowserLink {
   handleEvent: (event: RemoteTeamEvent) => void;
@@ -29,6 +40,7 @@ export function createClientBrowserLink(options: {
   request: TeamApiRequest;
   capabilities: readonly string[];
   onPresence?: (presence: ClientBrowserPresence) => void;
+  transport?: ClientBrowserTransport;
 }): ClientBrowserLink {
   const supported = options.capabilities.includes(CLIENT_BROWSER_CAPABILITY);
   let disposed = false;
@@ -58,7 +70,9 @@ export function createClientBrowserLink(options: {
   }
 
   async function syncNow(): Promise<void> {
-    const presence = decodeClientBrowserPresence(await chrome.runtime.sendMessage({ kind: BROWSER_PRESENCE_MESSAGE }));
+    const presence = options.transport
+      ? await options.transport.getPresence()
+      : decodeClientBrowserPresence(await chrome.runtime.sendMessage({ kind: BROWSER_PRESENCE_MESSAGE }));
     if (disposed) return;
     wantSharing = presence.sharing;
     options.onPresence?.(presence);
@@ -97,20 +111,17 @@ export function createClientBrowserLink(options: {
     const { t } = currentText();
     let answer: ClientBrowserAnswer;
     try {
-      answer = decodeClientBrowserAnswer(
-        await chrome.runtime.sendMessage({
-          kind: BROWSER_RUN_MESSAGE,
-          event,
-          labels: {
-            title: t("extension.browser.notification.title", { agent: event.agentName }),
-            body: t("extension.browser.notification.body"),
-            working: t("extension.browser.overlay.working", { agent: event.agentName }),
-            takeOver: t("island.action.takeOver"),
-            userControl: t("browser.userControl.status"),
-            done: t("prompt.browser.done"),
-          },
-        }),
-      );
+      const labels: AskLabels = {
+        title: t("extension.browser.notification.title", { agent: event.agentName }),
+        body: t("extension.browser.notification.body"),
+        working: t("extension.browser.overlay.working", { agent: event.agentName }),
+        takeOver: t("island.action.takeOver"),
+        userControl: t("browser.userControl.status"),
+        done: t("prompt.browser.done"),
+      };
+      answer = options.transport
+        ? await options.transport.run(event, labels)
+        : decodeClientBrowserAnswer(await chrome.runtime.sendMessage({ kind: BROWSER_RUN_MESSAGE, event, labels }));
       if (answer.id !== event.id) throw new Error("Another command.");
     } catch {
       answer = { id: event.id, ok: false, code: "failed", error: "The extension could not run the command." };
@@ -122,7 +133,8 @@ export function createClientBrowserLink(options: {
     if (isDynamicRecord(message) && message.kind === BROWSER_CHANGED_MESSAGE) sync();
     return undefined;
   };
-  chrome.runtime.onMessage.addListener(changed);
+  const stopChanged = options.transport ? options.transport.onChanged(sync) : null;
+  if (!stopChanged) chrome.runtime.onMessage.addListener(changed);
   sync();
 
   return {
@@ -139,7 +151,8 @@ export function createClientBrowserLink(options: {
       disposed = true;
       stopHeartbeat();
       clearTimeout(trailing);
-      chrome.runtime.onMessage.removeListener(changed);
+      if (stopChanged) stopChanged();
+      else chrome.runtime.onMessage.removeListener(changed);
     },
   };
 }

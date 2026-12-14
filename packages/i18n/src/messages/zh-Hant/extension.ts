@@ -13,10 +13,12 @@ export const messages = {
   "extension.signIn.tipIt": "請讓 IT 部門允許 {host}。",
   "extension.signIn.tipFirewall": "請在防火牆中允許 Chrome。",
   "extension.signIn.connected": "已連線到 OpenBot",
+  "extension.signIn.webUnsupportedFirefox": "Firefox/Zen 暫不支援網頁登入。請使用電子郵件登入。",
   "extension.home.settings": "設定",
   "extension.browser.shareTabs": "共享瀏覽器分頁",
   "extension.browser.shareTabsDescription":
     "允許助手檢視已開啟分頁的標題及不含查詢引數的頁面地址，並在使用分頁前先徵得同意。",
+  "extension.browser.allowSiteAccessFirefox": "允許在 Firefox/Zen 中訪問網站",
   "extension.signIn.withApp": "傳送到我的 OpenBot 應用",
   "extension.signIn.appDescription": "我們會向你電腦和手機上的 OpenBot 傳送登入請求。",
   "extension.signIn.email": "電子郵件",

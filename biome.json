@@ -21,6 +21,7 @@
       "!!dist",
       "!!storybook-static",
       "!!**/dist",
+      "!!**/dist-firefox",
       "!!**/.wrangler",
       "!!apps/mobile/.expo",
       "!!apps/mobile/android",

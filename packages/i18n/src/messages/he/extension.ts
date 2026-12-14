@@ -12,10 +12,13 @@ export const messages = {
   "extension.signIn.tipIt": "בקש מצוות ה-IT לאשר את {host}.",
   "extension.signIn.tipFirewall": "אפשר ל-Chrome לעבור דרך חומת האש.",
   "extension.signIn.connected": "מחובר ל-OpenBot",
+  "extension.signIn.webUnsupportedFirefox":
+    "ההתחברות דרך האינטרנט עדיין אינה נתמכת ב-Firefox/Zen. יש להשתמש בהתחברות בדוא״ל.",
   "extension.home.settings": "הגדרות",
   "extension.browser.shareTabs": "שיתוף לשוניות דפדפן",
   "extension.browser.shareTabsDescription":
     "אפשר לסוכנים לראות כותרות וכתובות של לשוניות פתוחות ללא פרמטרים של שאילתה, ולבקש אישור לפני שימוש בלשונית.",
+  "extension.browser.allowSiteAccessFirefox": "יש לאפשר גישה לאתרים ב-Firefox/Zen",
   "extension.signIn.withApp": "שליחה לאפליקציות OpenBot שלי",
   "extension.signIn.appDescription": "נשלח בקשת התחברות ל-OpenBot במחשב ובטלפון שלך.",
   "extension.signIn.email": "אימייל",

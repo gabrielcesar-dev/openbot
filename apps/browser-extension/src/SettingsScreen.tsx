@@ -1,8 +1,9 @@
-import { ArrowLeft, ChevronDown, Globe2, SwitchField, Trash2 } from "@openbot/ui";
+import { ArrowLeft, Button, ChevronDown, Globe2, SwitchField, Trash2 } from "@openbot/ui";
 import { useText } from "@openbot/ui/text";
 import { createSignal, createUniqueId, For, onSettled, Show } from "solid-js";
 import { analyticsLinked, setAnalyticsLinked } from "./analytics";
 import { removeAllowedSite, setSharingEnabled, siteName, useAllowedSites, useSharingEnabled } from "./BrowserSharing";
+import { hasFirefoxWebHostAccess, isFirefox, requestFirefoxWebHostAccess } from "./browser-compat";
 import { readSession } from "./extension-storage";
 
 interface SettingsScreenProps {
@@ -15,10 +16,12 @@ export function SettingsScreen(props: SettingsScreenProps) {
   const { t } = useText();
   const [linked, setLinked] = createSignal<boolean | null>(null);
   const sharing = useSharingEnabled();
+  const [hostAccess, setHostAccess] = createSignal(true);
   onSettled(() => {
     void readSession()
       .then(analyticsLinked)
       .then(setLinked, () => setLinked(null));
+    if (isFirefox) void hasFirefoxWebHostAccess().then(setHostAccess, () => setHostAccess(false));
   });
   async function changeAnalytics(enabled: boolean) {
     setLinked(enabled);
@@ -48,11 +51,29 @@ export function SettingsScreen(props: SettingsScreenProps) {
             <div class="ext-settings-row">
               <SwitchField
                 checked={sharing()}
-                onChange={(enabled) => void setSharingEnabled(enabled).catch(() => undefined)}
+                onChange={(enabled) => {
+                  if (isFirefox && enabled && !hostAccess()) {
+                    void requestFirefoxWebHostAccess().then(setHostAccess, () => setHostAccess(false));
+                  }
+                  void setSharingEnabled(enabled).catch(() => undefined);
+                }}
                 label={t("extension.browser.shareTabs")}
                 description={t("extension.browser.shareTabsDescription")}
               />
             </div>
+            <Show when={isFirefox && sharing() && !hostAccess()}>
+              <div class="ext-settings-row">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    void requestFirefoxWebHostAccess().then(setHostAccess, () => setHostAccess(false));
+                  }}
+                >
+                  {t("extension.browser.allowSiteAccessFirefox")}
+                </Button>
+              </div>
+            </Show>
             <SharedTabsRow />
           </Show>
         </div>

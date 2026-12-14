@@ -12,10 +12,13 @@ export const messages = {
   "extension.signIn.tipIt": "Vraag IT om {host} toe te staan.",
   "extension.signIn.tipFirewall": "Laat Chrome door je firewall.",
   "extension.signIn.connected": "Verbonden met OpenBot",
+  "extension.signIn.webUnsupportedFirefox":
+    "Inloggen via het web wordt nog niet ondersteund in Firefox/Zen. Log in met e-mail.",
   "extension.home.settings": "Instellingen",
   "extension.browser.shareTabs": "Browsertabbladen delen",
   "extension.browser.shareTabsDescription":
     "Laat agents titels en pagina-adressen van geopende tabbladen zonder queryparameters zien, en vraag eerst voordat een tabblad wordt gebruikt.",
+  "extension.browser.allowSiteAccessFirefox": "Sitetoegang in Firefox/Zen toestaan",
   "extension.signIn.withApp": "Naar mijn OpenBot-apps sturen",
   "extension.signIn.appDescription": "We sturen een inlogverzoek naar OpenBot op je computer en je telefoon.",
   "extension.signIn.email": "E-mail",

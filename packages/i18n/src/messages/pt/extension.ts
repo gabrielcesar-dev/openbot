@@ -12,10 +12,13 @@ export const messages = {
   "extension.signIn.tipIt": "Peça à equipe de TI para permitir {host}.",
   "extension.signIn.tipFirewall": "Libere o Chrome no seu firewall.",
   "extension.signIn.connected": "Conectado ao OpenBot",
+  "extension.signIn.webUnsupportedFirefox":
+    "O login pela web ainda não é compatível com Firefox/Zen. Use o login por e-mail.",
   "extension.home.settings": "Configurações",
   "extension.browser.shareTabs": "Compartilhar abas do navegador",
   "extension.browser.shareTabsDescription":
     "Permite que agentes vejam títulos e endereços das abas abertas sem parâmetros de consulta e perguntem antes de usar uma aba.",
+  "extension.browser.allowSiteAccessFirefox": "Permitir acesso a sites no Firefox/Zen",
   "extension.signIn.withApp": "Enviar para meus apps OpenBot",
   "extension.signIn.appDescription": "Enviamos um pedido de entrada ao OpenBot no seu computador e no seu celular.",
   "extension.signIn.email": "E-mail",

@@ -7,7 +7,22 @@ import {
   type ClientBrowserTarget,
   type ClientTab,
 } from "@openbot/contracts/team-protocol/client-browser-v1";
+import { debuggerApi, isFirefox, tabGroupsApi } from "./browser-compat";
 import type { AskKind, OverlayLabels } from "./client-browser-messages";
+import {
+  type FirefoxExecutorDeps,
+  firefoxClick,
+  firefoxPress,
+  firefoxScreenshot,
+  firefoxScroll,
+  firefoxSnapshot,
+  firefoxType,
+  firefoxWaitForText,
+  forgetFirefoxTab,
+} from "./firefox-browser-executor";
+import { pageFocusedField, pageHasText, pageLocate, pageSnapshot, pageViewport } from "./page-scripts";
+
+const DEBUGGER_UNAVAILABLE = "Browser automation (CDP / tab control) is not supported in Firefox/Zen yet.";
 
 const ATTACH_IDLE_MS = 30_000;
 const LOAD_WAIT_MS = 15_000;
@@ -118,16 +133,19 @@ function clientTab(tab: chrome.tabs.Tab): ClientTab | null {
 }
 
 export function installExecutor(): void {
-  chrome.debugger.onDetach.addListener((source) => {
-    if (source.tabId !== undefined) forget(source.tabId);
-  });
   chrome.tabs.onRemoved.addListener((tabId) => {
     forget(tabId);
+    if (isFirefox) forgetFirefoxTab(tabId);
     revisions.delete(tabId);
     mustLookAgain.delete(tabId);
     tabLabels.delete(tabId);
   });
-  chrome.debugger.onEvent.addListener((source, method, params) => {
+  const dbg = debuggerApi();
+  if (!dbg) return;
+  dbg.onDetach.addListener((source) => {
+    if (source.tabId !== undefined) forget(source.tabId);
+  });
+  dbg.onEvent.addListener((source, method, params) => {
     const { tabId } = source;
     if (tabId === undefined || !attached.has(tabId) || !isDynamicRecord(params)) return;
     if (method === "Page.frameNavigated") forgetNavigatedWorlds(tabId, source.sessionId, params);
@@ -142,8 +160,8 @@ export function installExecutor(): void {
     if (params.targetInfo.type !== "iframe") return;
     sessions.add(params.sessionId);
     if (attached.get(tabId)?.takesInput) emulateFocus(tabId, params.sessionId);
-    void chrome.debugger.sendCommand({ tabId, sessionId: params.sessionId }, "Page.enable").catch(() => undefined);
-    void chrome.debugger
+    void dbg.sendCommand({ tabId, sessionId: params.sessionId }, "Page.enable").catch(() => undefined);
+    void dbg
       .sendCommand({ tabId, sessionId: params.sessionId }, "Target.setAutoAttach", FRAME_ATTACH)
       .catch(() => undefined);
   });
@@ -307,9 +325,11 @@ function watchControl(tabId: number): void {
 }
 
 async function nextControlAction(tabId: number): Promise<string> {
+  const dbg = debuggerApi();
+  if (!dbg) return "";
   const contextId = await world(tabId, false).catch(() => null);
   if (contextId === null) return "";
-  const answer = await chrome.debugger
+  const answer = await dbg
     .sendCommand({ tabId }, "Runtime.evaluate", {
       expression: `(${pageControlNext.toString()})(null)`,
       contextId,
@@ -358,14 +378,16 @@ function quiet(error: unknown): null {
 }
 
 function emulateFocus(tabId: number, sessionId: string): void {
-  void chrome.debugger
-    .sendCommand({ tabId, sessionId }, "Emulation.setFocusEmulationEnabled", { enabled: true })
+  void debuggerApi()
+    ?.sendCommand({ tabId, sessionId }, "Emulation.setFocusEmulationEnabled", { enabled: true })
     .catch(() => undefined);
 }
 
 async function letGo(tabId: number): Promise<void> {
   forget(tabId);
-  await chrome.debugger.detach({ tabId }).catch(() => undefined);
+  await debuggerApi()
+    ?.detach({ tabId })
+    .catch(() => undefined);
 }
 
 async function send(
@@ -375,6 +397,8 @@ async function send(
   waitMs = SEND_WAIT_MS,
   sessionId?: string,
 ): Promise<DynamicRecord> {
+  const dbg = debuggerApi();
+  if (!dbg) throw new BrowserCommandError("failed", DEBUGGER_UNAVAILABLE);
   const open = dialogs.get(tabId);
   if (open) throw new DialogBlocks(open);
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -386,7 +410,7 @@ async function send(
   let answer: unknown;
   try {
     const target = sessionId ? { tabId, sessionId } : { tabId };
-    answer = await Promise.race([chrome.debugger.sendCommand(target, method, params), silent]);
+    answer = await Promise.race([dbg.sendCommand(target, method, params), silent]);
   } catch (error) {
     if (error instanceof DialogBlocks) throw error;
     if (!(error instanceof TabNotAnswering)) throw refusalOrFailure(error, `${method} failed: `);
@@ -401,10 +425,12 @@ async function send(
 }
 
 async function attach(tabId: number): Promise<Attached> {
+  const dbg = debuggerApi();
+  if (!dbg) throw new BrowserCommandError("failed", DEBUGGER_UNAVAILABLE);
   await groupTab(tabId).catch(() => undefined);
   let entry = attached.get(tabId);
   if (!entry) {
-    await chrome.debugger.attach({ tabId }, "1.3").catch((error: unknown) => {
+    await dbg.attach({ tabId }, "1.3").catch((error: unknown) => {
       throw refusalOrFailure(error, "Chrome could not attach to the tab: ");
     });
     entry = { idle: undefined, takesInput: false };
@@ -595,12 +621,14 @@ async function watchPage(
     releasePageWatcher(tabId);
     throw error;
   }
-  chrome.debugger.onEvent.addListener(onEvent);
+  const dbg = debuggerApi();
+  if (!dbg) throw new BrowserCommandError("failed", DEBUGGER_UNAVAILABLE);
+  dbg.onEvent.addListener(onEvent);
   chrome.tabs.onUpdated.addListener(onUpdated);
   return {
     activity,
     stop: () => {
-      chrome.debugger.onEvent.removeListener(onEvent);
+      dbg.onEvent.removeListener(onEvent);
       chrome.tabs.onUpdated.removeListener(onUpdated);
       releasePageWatcher(tabId);
     },
@@ -614,7 +642,9 @@ function releasePageWatcher(tabId: number): void {
     return;
   }
   pageWatchers.delete(tabId);
-  void chrome.debugger.sendCommand({ tabId }, "Network.disable").catch(() => undefined);
+  void debuggerApi()
+    ?.sendCommand({ tabId }, "Network.disable")
+    .catch(() => undefined);
 }
 
 async function settle(tabId: number, activity: PageActivity, navigationStartsBy = 0): Promise<chrome.tabs.Tab> {
@@ -739,26 +769,32 @@ export async function runCommand(command: ClientBrowserCommand, context: Command
     if (mustLookAgain.has(id) && !LOOKS.has(command.kind)) throw new BrowserCommandError("failed", USER_CONTROL_ENDED);
     const open = command.kind === "close_tab" ? undefined : dialogs.get(id);
     if (open) throw new DialogBlocks(open);
+    const useFirefox = isFirefox && !debuggerApi();
     switch (command.kind) {
       case "navigate":
         return await navigate(id, url, command, context);
       case "snapshot": {
         await context.allow("site", url, "");
-        const read = await snapshot(id);
+        const read = useFirefox ? await firefoxSnapshot(id, url, firefoxDeps) : await snapshot(id);
         mustLookAgain.delete(id);
         return read;
       }
       case "screenshot": {
         await context.allow("site", url, "");
-        const seen = await screenshot(id, tab);
+        const seen = useFirefox ? await firefoxScreenshot(id, tab, url, firefoxDeps) : await screenshot(id, tab);
         mustLookAgain.delete(id);
         return seen;
       }
       case "click":
-        return await click(id, url, command.target, context);
+        return useFirefox
+          ? await firefoxClick(id, url, command.target, context, firefoxDeps)
+          : await click(id, url, command.target, context);
       case "type":
-        return await typeText(id, url, command, context);
+        return useFirefox
+          ? await firefoxType(id, url, command, context, firefoxDeps)
+          : await typeText(id, url, command, context);
       case "press":
+        if (useFirefox) return await firefoxPress(id, url, command.key, context, firefoxDeps);
         await context.allow("site", url, command.key);
         if (looksLikeGrant(url)) await context.allow("sign-in", url, command.key);
         await attachForInput(id);
@@ -774,14 +810,18 @@ export async function runCommand(command: ClientBrowserCommand, context: Command
         return result(`Pressed ${command.key}.`, (await afterAction(id, () => pressKey(id, command.key))).tab);
       case "scroll":
         await context.allow("site", url, "");
-        return await scroll(id, command.deltaX, command.deltaY);
+        return useFirefox
+          ? await firefoxScroll(id, url, command.deltaX, command.deltaY, firefoxDeps)
+          : await scroll(id, command.deltaX, command.deltaY);
       case "wait_for":
         if ("ms" in command) {
           await sleep(command.ms);
           return result(`Waited ${Math.round(command.ms)} ms.`, await chrome.tabs.get(id));
         }
         await context.allow("site", url, "");
-        return await waitForText(id, command.text);
+        return useFirefox
+          ? await firefoxWaitForText(id, url, command.text, firefoxDeps)
+          : await waitForText(id, command.text);
       case "close_tab":
         await context.allow("site", url, "");
         agentControls(id);
@@ -803,7 +843,8 @@ export async function runCommand(command: ClientBrowserCommand, context: Command
 async function openTab(url: string, context: CommandContext): Promise<ClientBrowserResult> {
   await context.allow("site", url, url);
   if (looksLikeGrant(url)) await context.allow("sign-in", url, url);
-  const group = context.groupId === null ? null : await chrome.tabGroups.get(context.groupId).catch(() => null);
+  const tabGroups = tabGroupsApi();
+  const group = context.groupId === null || !tabGroups ? null : await tabGroups.get(context.groupId).catch(() => null);
   const created = await chrome.tabs.create(
     group ? { url, windowId: group.windowId, active: true } : { url, active: true },
   );
@@ -1216,13 +1257,13 @@ function typesText(key: string): boolean {
 }
 
 async function focusedIn(id: number): Promise<{ field: DynamicRecord; frame: Frame | undefined }> {
-  let field = await inPage(id, focusedField, {});
+  let field = await inPage(id, pageFocusedField, {});
   let frame: Frame | undefined;
   const frames = field.frame === true ? await listFrames(id) : new Map<string, Frame>();
   for (let depth = 0; field.frame === true && depth < MAX_FRAMES; depth++) {
     const owner = await focusedNode(id, frame).catch(quiet);
     const inner = owner && isString(owner.frameId) ? frames.get(owner.frameId) : undefined;
-    const next = inner ? await inPage(id, focusedField, {}, inner).catch(quiet) : null;
+    const next = inner ? await inPage(id, pageFocusedField, {}, inner).catch(quiet) : null;
     if (!inner || !next) break;
     field = next;
     frame = inner;
@@ -1255,18 +1296,6 @@ async function focusInClosedShadow(tabId: number, frame: Frame | undefined): Pro
   return Array.isArray(roots) && roots.some((root) => isDynamicRecord(root) && root.shadowRootType === "closed");
 }
 
-function focusedField() {
-  let field = document.activeElement;
-  while (field?.shadowRoot?.activeElement) field = field.shadowRoot.activeElement;
-  const tokens = (field?.getAttribute("autocomplete") ?? "").split(/\s+/);
-  const frame = field instanceof HTMLIFrameElement || field instanceof HTMLFrameElement;
-  return {
-    password: field instanceof HTMLInputElement && field.type === "password",
-    payment: frame || field instanceof HTMLObjectElement || tokens.some((token) => token.startsWith("cc-")),
-    frame,
-  };
-}
-
 async function pressKey(id: number, key: string): Promise<void> {
   const parts = key.split("+");
   const main = parts.pop() || "+";
@@ -1295,67 +1324,28 @@ async function pressKey(id: number, key: string): Promise<void> {
 const INTERACTIVE =
   "a[href], button, input:not([type=hidden]), select, textarea, summary, [role=button], [role=link], [role=checkbox], [role=radio], [role=tab], [role=menuitem], [role=option], [role=switch], [role=textbox], [role=combobox], [role=searchbox], [contenteditable=''], [contenteditable=true]";
 
-function pageSnapshot(input: { text: number; elements: number; interactive: string; start: number }) {
-  const clean = (value: string, max: number) => {
-    const text = value.replace(/\s+/g, " ").trim();
-    return text.length > max ? `${text.slice(0, max - 1)}…` : text;
-  };
-  const refs = new Map<string, WeakRef<Element>>();
-  globalThis.openbotRefs = refs;
-  const lines: string[] = [];
-  let count = 0;
-  for (const element of document.querySelectorAll(input.interactive)) {
-    if (count >= input.elements) break;
-    if (!(element instanceof HTMLElement)) continue;
-    const box = element.getBoundingClientRect();
-    const style = getComputedStyle(element);
-    if (box.width < 1 || box.height < 1 || style.visibility === "hidden" || style.display === "none") continue;
-    count += 1;
-    const ref = `e${input.start + count}`;
-    refs.set(ref, new WeakRef(element));
-    const field = element instanceof HTMLInputElement ? element : null;
-    const tag = element.tagName.toLowerCase();
-    const role = element.getAttribute("role") ?? (tag === "a" ? "link" : field ? `input ${field.type}` : tag);
-    const tokens = (element.getAttribute("autocomplete") ?? "").split(/\s+/);
-    const password = field?.type === "password";
-    const payment = tokens.some((token) => token.startsWith("cc-"));
-    const name = clean(
-      element.getAttribute("aria-label") ||
-        (field?.labels?.[0]?.innerText ?? "") ||
-        element.innerText ||
-        element.getAttribute("placeholder") ||
-        element.getAttribute("title") ||
-        (field && (field.type === "submit" || field.type === "button") ? field.value : ""),
-      120,
-    );
-    let value = "";
-    if (field && !password && !payment && field.type !== "submit" && field.type !== "button") {
-      value = field.type === "checkbox" || field.type === "radio" ? "" : clean(field.value, 80);
-    } else if (element instanceof HTMLTextAreaElement && !payment) value = clean(element.value, 80);
-    else if (element instanceof HTMLSelectElement) value = clean(element.selectedOptions[0]?.text ?? "", 80);
-    const flags = [
-      password ? "password field" : "",
-      payment ? "payment field" : "",
-      field?.checked ? "checked" : "",
-      element.matches(":disabled") ? "disabled" : "",
-    ].filter(Boolean);
-    const href = element instanceof HTMLAnchorElement ? ` -> ${element.href.slice(0, 200)}` : "";
-    lines.push(
-      `[${ref}] ${role} "${name}"${value ? ` value="${value}"` : ""}${flags.length ? ` (${flags.join(", ")})` : ""}${href}`,
-    );
-  }
-  const text = (document.body?.innerText ?? "").replace(/\n{3,}/g, "\n\n").trim();
-  return {
-    title: document.title,
-    url: location.href,
-    elements: lines.join("\n"),
-    count,
-    text: text.length > input.text ? `${text.slice(0, input.text)}…` : text,
-    scrollY: Math.round(window.scrollY),
-    height: document.documentElement.scrollHeight,
-    viewport: window.innerHeight,
-  };
-}
+const firefoxDeps: FirefoxExecutorDeps = {
+  interactive: INTERACTIVE,
+  snapshotTextLimit: SNAPSHOT_TEXT,
+  snapshotElementsLimit: SNAPSHOT_ELEMENTS,
+  maxFrames: MAX_FRAMES,
+  textPollMs: TEXT_POLL_MS,
+  namedKeys: NAMED_KEYS,
+  modifiers: MODIFIERS,
+  isWebUrl,
+  looksLikeGrant,
+  targetWords,
+  typesText,
+  result,
+  sleep,
+  nextRevision: (id) => {
+    const revision = (revisions.get(id) ?? 0) + 1;
+    revisions.set(id, revision);
+    return revision;
+  },
+  error: (code, message) => new BrowserCommandError(code, message),
+  isError: (err) => err instanceof BrowserCommandError,
+};
 
 function pageOverlay(input: {
   step: "show" | "hide" | "remove" | "point" | "click";
@@ -1656,129 +1646,4 @@ function pageControlNext(_input: null) {
 
 function pageReady(_input: null) {
   return { ready: document.readyState !== "loading" && /^https?:/u.test(location.href) };
-}
-
-function pageViewport(_input: null) {
-  return {
-    x: window.scrollX,
-    y: window.scrollY,
-    width: window.innerWidth,
-    height: window.innerHeight,
-    page: document.documentElement.scrollHeight,
-  };
-}
-
-function pageHasText(text: string) {
-  return { found: (document.body?.innerText ?? "").toLowerCase().includes(text.toLowerCase()) };
-}
-
-function pageLocate(input: { target: ClientBrowserTarget; focus: boolean; interactive: string }) {
-  const { target } = input;
-  const visible = (element: Element) => {
-    const box = element.getBoundingClientRect();
-    const style = getComputedStyle(element);
-    return box.width >= 1 && box.height >= 1 && style.visibility !== "hidden" && style.display !== "none";
-  };
-  const nameOf = (element: Element) =>
-    (
-      element.getAttribute("aria-label") ||
-      (element instanceof HTMLElement ? element.innerText : "") ||
-      (element instanceof HTMLInputElement ? element.value || element.placeholder : "") ||
-      element.getAttribute("title") ||
-      ""
-    )
-      .replace(/\s+/g, " ")
-      .trim();
-  let element: Element | null = null;
-  if ("ref" in target) {
-    const found = globalThis.openbotRefs?.get(target.ref)?.deref();
-    element = found?.isConnected ? found : null;
-  } else if ("css" in target) {
-    try {
-      element = document.querySelector(target.css);
-    } catch {
-      return { found: false, reason: "The CSS selector is not valid." };
-    }
-  } else if ("text" in target) {
-    const wanted = target.text.replace(/\s+/g, " ").trim().toLowerCase();
-    let loose: Element | null = null;
-    for (const candidate of document.querySelectorAll(input.interactive)) {
-      if (!visible(candidate)) continue;
-      const name = nameOf(candidate).toLowerCase();
-      if (name === wanted) {
-        element = candidate;
-        break;
-      }
-      if (!loose && name.includes(wanted)) loose = candidate;
-    }
-    element ??= loose;
-    if (!element && document.body) {
-      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        const parent = node.parentElement;
-        if (parent && visible(parent) && (node.textContent ?? "").toLowerCase().includes(wanted)) {
-          element = parent.closest(input.interactive) ?? parent;
-          break;
-        }
-      }
-    }
-  } else {
-    element =
-      document.elementsFromPoint(target.x, target.y).find((found) => found.localName !== "openbot-agent-overlay") ??
-      null;
-    while (element?.shadowRoot) {
-      const inner = element.shadowRoot.elementFromPoint(target.x, target.y);
-      if (!inner || inner === element) break;
-      element = inner;
-    }
-  }
-  if (!element) return { found: false };
-  const fields = "input, textarea, select, [contenteditable=''], [contenteditable=true]";
-  let field = element.matches(fields) ? element : (element.querySelector(fields) ?? element.closest(fields) ?? element);
-  while (!field.matches(fields) && field.shadowRoot) {
-    const inner = field.shadowRoot.querySelector(fields);
-    if (!inner) break;
-    field = inner;
-  }
-  const opaque = (node: Element) =>
-    node instanceof HTMLIFrameElement ||
-    node instanceof HTMLFrameElement ||
-    node instanceof HTMLObjectElement ||
-    (!field.matches(fields) && node.tagName.includes("-") && !node.shadowRoot);
-  const tokens = (field.getAttribute("autocomplete") ?? "").split(/\s+/);
-  const link = element.closest("a[href]");
-  let x = 0;
-  let y = 0;
-  if ("x" in target) {
-    x = target.x;
-    y = target.y;
-  } else {
-    element.scrollIntoView({ block: "center", inline: "center" });
-    const box = element.getBoundingClientRect();
-    x = box.left + box.width / 2;
-    y = box.top + box.height / 2;
-  }
-  if (input.focus && field instanceof HTMLElement) {
-    field.focus();
-    if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) field.select();
-    else if (field.isContentEditable) {
-      const range = document.createRange();
-      range.selectNodeContents(field);
-      const selection = window.getSelection();
-      selection?.removeAllRanges();
-      selection?.addRange(range);
-    }
-  }
-  const role = element.getAttribute("role") ?? element.tagName.toLowerCase();
-  const name = nameOf(element).slice(0, 80);
-  return {
-    found: true,
-    x: Math.round(x),
-    y: Math.round(y),
-    label: name ? `${role} "${name}"` : role,
-    href: link instanceof HTMLAnchorElement ? link.href : "",
-    download: link instanceof HTMLAnchorElement && link.hasAttribute("download"),
-    password: field instanceof HTMLInputElement && field.type === "password",
-    payment: [element, field].some(opaque) || tokens.some((token) => token.startsWith("cc-")),
-  };
 }

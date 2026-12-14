@@ -1,3 +1,9 @@
+declare namespace browser {
+  export namespace sidebarAction {
+    function open(): Promise<void>;
+  }
+}
+
 declare namespace chrome {
   export namespace storage {
     type StoredValue = string | number | boolean | null | StoredValue[] | { [key: string]: StoredValue };
@@ -32,15 +38,17 @@ declare namespace chrome {
     function reload(): void;
     const onUpdateAvailable: { addListener(listener: (details: { version: string }) => void): void };
     interface MessageSender {
+      id?: string;
       tab?: tabs.Tab;
       url?: string;
       origin?: string;
     }
-    function sendMessage(message: object): Promise<unknown>;
+    type MessagePayload = { readonly [key: string]: unknown };
+    function sendMessage(message: MessagePayload): Promise<unknown>;
     type MessageListener = (
       message: unknown,
       sender: MessageSender,
-      sendResponse: (response: object) => void,
+      sendResponse: (response: MessagePayload) => void,
     ) => boolean | undefined;
     const onMessage: {
       addListener(listener: MessageListener): void;
@@ -151,6 +159,10 @@ declare namespace chrome {
     function goBack(tabId: number): Promise<void>;
     function goForward(tabId: number): Promise<void>;
     function reload(tabId: number): Promise<void>;
+    function captureVisibleTab(
+      windowId?: number,
+      options?: { format?: "jpeg" | "png"; quality?: number },
+    ): Promise<string>;
     function group(options: {
       tabIds: number[];
       groupId?: number;
@@ -179,6 +191,20 @@ declare namespace chrome {
     };
   }
   export namespace scripting {
+    interface InjectionTarget {
+      tabId: number;
+      allFrames?: boolean;
+      frameIds?: number[];
+    }
+    interface InjectionResult<T = unknown> {
+      frameId: number;
+      result?: T;
+    }
+    function executeScript<Args extends unknown[], Result>(injection: {
+      target: InjectionTarget;
+      func: (...args: Args) => Result;
+      args?: Args;
+    }): Promise<InjectionResult<Result>[]>;
     function executeScript(injection: { target: { tabId: number }; files: string[] }): Promise<unknown[]>;
     function insertCSS(injection: { target: { tabId: number }; files: string[] }): Promise<void>;
   }
@@ -242,5 +268,8 @@ declare namespace chrome {
       abortOnLoadForNonInteractive?: boolean;
       timeoutMsForNonInteractive?: number;
     }): Promise<string | undefined>;
+  }
+  export namespace dom {
+    function openOrClosedShadowRoot(element: Element): ShadowRoot | null;
   }
 }

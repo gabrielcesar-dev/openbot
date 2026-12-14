@@ -12,10 +12,13 @@ export const messages = {
   "extension.signIn.tipIt": "IT 部門に {host} の許可を依頼してください。",
   "extension.signIn.tipFirewall": "ファイアウォールで Chrome を許可してください。",
   "extension.signIn.connected": "OpenBot に接続しました",
+  "extension.signIn.webUnsupportedFirefox":
+    "Firefox/Zen では Web サインインはまだサポートされていません。メールでのサインインを使用してください。",
   "extension.home.settings": "設定",
   "extension.browser.shareTabs": "ブラウザのタブを共有",
   "extension.browser.shareTabsDescription":
     "開いているタブのタイトルとクエリパラメーターを除いたアドレスをエージェントに表示し、タブを使う前に確認します。",
+  "extension.browser.allowSiteAccessFirefox": "Firefox/Zen でサイトへのアクセスを許可",
   "extension.signIn.withApp": "OpenBot アプリに送信",
   "extension.signIn.appDescription": "コンピューターとスマートフォンの OpenBot にサインインリクエストを送信します。",
   "extension.signIn.email": "メールアドレス",
